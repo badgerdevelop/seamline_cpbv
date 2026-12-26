@@ -1,0 +1,207 @@
+/* ===== 엑셀 한 파일·시트 여러 개 (보유선수·덱구성·포지션특훈·재료·설정 + 안내·목록) =====
+   내보내기 → 수정 → 가져오기가 되도록 카드 id가 열쇠. 빈칸 = 그대로 둠, '-' = 지우기.
+   닉네임·계정 정보는 어디에도 넣지 않음. 옛 1시트 파일(양식의 '입력' 시트)과 CSV는 그대로 읽음. */
+const XS={own:'보유선수',deck:'덱구성',pt:'포지션특훈',mat:'재료',set:'설정'};
+const XSTAT=[...HS,...PS.filter(x=>!HS.includes(x))];      // 파워·정확·선구·인내·주루·수비·구속·변화·구위·제구·지구력
+const XPL=['5레벨','10레벨','15레벨','20레벨'];
+const xsSkills=()=>[...new Set(SK?['hitter','starterR','starterL','middle','closer'].flatMap(k=>SK[k].sk.map(x=>x[1])):[])].sort((a,b)=>a.localeCompare(b,'ko'));
+const xsYears=()=>Array.from({length:2026-1982+1},(_,i)=>String(2026-i));
+const xsImp=()=>[...new Map(Object.values(BY).filter(c=>c.t==='임팩트').map(c=>ownKind(c)).filter(k=>k!=='임팩트'&&k.length>1&&!/^\d+$/.test(k)).map(k=>[k.replace(/\s/g,''),k])).values()].sort((a,b)=>a.localeCompare(b,'ko'));
+const xdv=(sq,type,f1,msg,strict=1,f2)=>`<dataValidation type="${type}" allowBlank="1" showErrorMessage="${strict}" errorTitle="입력 확인" error="${xe(msg)}" sqref="${sq}"><formula1>${xe(f1)}</formula1>${f2!=null?`<formula2>${xe(f2)}</formula2>`:''}</dataValidation>`;
+const xlist=(sq,f,strict=1)=>xdv(sq,'list',f,'목록에서 골라 주세요.',strict),xwhole=(sq,a,b)=>xdv(sq,'whole',String(a),`${a}~${b} 숫자만`,1,String(b)),xq=a=>`"${a.join(',')}"`;
+/* 시트 하나: 첫 줄 머리말(굵게), 둘째 줄 입력 힌트(첫 칸이 #이라 가져올 때 읽지 않음), 첫 칸 고정 */
+function xsSheet(head,hint,rows,{widths={},dv=[]}={}){
+  const cols=`<cols>${head.map((h,i)=>`<col min="${i+1}" max="${i+1}" width="${widths[h]||14}" customWidth="1"/>`).join('')}</cols>`;
+  return xsheet(xrows([head,hint,...rows],{0:1,1:2}),
+    '<sheetViews><sheetView workbookViewId="0"><pane xSplit="1" ySplit="2" topLeftCell="B3" activePane="bottomRight" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="16.5"/>'+cols,
+    dv.length?`<dataValidations count="${dv.length}">${dv.join('')}</dataValidations>`:'');
+}
+const xsPad=(rows,n,w)=>rows.concat(Array.from({length:Math.max(0,n-rows.length)},()=>Array(w).fill('')));
+const XOH=['id','이름','종류','임팩트 종류','연도','구단','포지션','라이브 버전','OVR','재료장수',...CSG];
+/* ① 보유선수: 카드 1장 = 1줄. 내보낼 때는 csvMake 와 같은 값에 종류·연도 등 보이는 열을 채움 */
+function xsOwnRows(){
+  const R=csvRead(csvMake().replace(/^\uFEFF/,'')),hi=R.findIndex(r=>r[0]==='id'),H=R[hi]||[];
+  return R.slice(hi+2).filter(r=>r.some(x=>x)).map(r=>{const o=Object.fromEntries(H.map((h,i)=>[h,r[i]||''])),c=BY[o.id]||{};
+    return XOH.map(h=>h==='임팩트 종류'?(c.t==='임팩트'?ownKind(c):''):h==='라이브 버전'?(c.t==='라이브'?(/V[123]/.exec(c.c||'')||[''])[0]:''):h==='구단'?(c.tn||''):h==='연도'?(c.y||''):h==='종류'?(c.t||''):h==='포지션'?(c.p||''):h==='OVR'?(c.o??''):h==='이름'?(c.n||''):o[h]||'')})}
+function xsOwnSheet(data,L){
+  const hint={id:'#작성법: 내보낸 값 그대로, 새 줄은 비움',이름:'게임 이름 그대로(B·S까지)',종류:'▼ 목록에서','임팩트 종류':'임팩트만 ▼',연도:'▼ 목록에서',구단:'▼ 목록에서',포지션:'▼ 목록에서','라이브 버전':'라이브만 ▼',OVR:'겹칠 때만(강화 전)',재료장수:'5성 시즌·라이브만',강화:'▼ 선택',특훈레벨:'▼ 선택'};
+  const N6=['파워/구속','정확/변화','선구/구위','인내/제구','주루/지구력','수비'];
+  XOH.forEach(h=>{if(hint[h])return;const i=+h.replace(/\D/g,'')-1;hint[h]=/^훈련/.test(h)?`${N6[i]} 0~99`:/^특훈\d/.test(h)?`${N6[i]} ▼`:/^잠재/.test(h)?'▼ E~SR+':'▼ 선택'});
+  const rows=xsPad(data?xsOwnRows():[],300,XOH.length),n=rows.length,rg=h=>`${xcol(XOH.indexOf(h))}3:${xcol(XOH.indexOf(h))}${n+2}`,imp=xsImp(),dv=[];
+  dv.push(xlist(rg('종류'),xq(['시즌','라이브','올스타','국가대표','시그니처','골든글러브','임팩트'])),xlist(rg('임팩트 종류'),`'목록'!$A$1:$A$${imp.length}`,0),xlist(rg('연도'),xq(xsYears())),xlist(rg('구단'),xq(TEAMS)),xlist(rg('포지션'),xq(PTPOS)),xlist(rg('라이브 버전'),xq(['V1','V2','V3'])),
+    xwhole(rg('OVR'),0,200),xwhole(rg('재료장수'),0,999),xlist(rg('강화'),xq(EN.slice(1))),xlist(rg('특훈레벨'),xq([0,1,2,3,4,5,6])));
+  for(let i=1;i<=6;i++){dv.push(xwhole(rg('훈련'+i),0,99),xlist(rg('특훈'+i),xq([0,1,2,3,4,5,6,7,8])))}
+  for(let i=1;i<=5;i++)dv.push(xlist(rg('잠재'+i),xq(PG)));
+  const sk=xsSkills();for(let i=1;i<=3;i++){if(sk.length)dv.push(xlist(rg('스킬'+i),`'목록'!$C$1:$C$${sk.length}`,0));dv.push(xlist(rg(`스킬${i}레벨`),xq([5,6,7,8])))}
+  return xsSheet(XOH,XOH.map(h=>hint[h]||''),rows,{widths:{이름:20,'임팩트 종류':16,스킬1:22,스킬2:22,스킬3:22,id:26},dv});
+}
+/* ② 덱구성: 자리별 카드. 타순은 야수 자리만 */
+function xsDeckSheet(data){
+  const d=deck(),keys=allKeys(d),head=['자리','id','이름(참고)','타순','구단표기','FA'],bat=BAT.map(b=>b[0]);
+  const rows=keys.map(k=>{const a=data&&d.slots[k],c=a&&BY[a.cid];return[k,a?a.cid:'',c?c.n:'',data&&bat.includes(k)?String(d.order.indexOf(k)+1||''):'',a&&a.tm||'',a&&a.fa?'O':'']});
+  const rg=h=>`${xcol(head.indexOf(h))}3:${xcol(head.indexOf(h))}${rows.length+2}`;
+  return xsSheet(head,['#작성법: 자리는 바꾸지 마세요','카드 id(-는 비우기, 비워 두면 그대로)','id를 모르면 이름만 적어도 됩니다','야수 자리만 1~9','선택. 예) 한화(-는 지우기)','O 또는 X'],rows,
+    {widths:{id:26,'이름(참고)':18},dv:[xwhole(rg('타순'),1,9),xlist(rg('구단표기'),xq(TEAMS),0),xlist(rg('FA'),xq(['O','X']))]});
+}
+/* ③ 포지션특훈: 자리별 레벨·지정 카드·레벨 보너스(5·15레벨 능력치, 10·20레벨 스킬) */
+const XPH=['자리','레벨','지정카드 id','지정카드 이름(참고)','필요 재료 장수',...XPL.flatMap((l,q)=>q%2?[l+' 스킬1',l+' 스킬2',l+' 스킬3']:[l+' 능력치',l+' 값'])];
+function xsPtSheet(data){
+  const rows=PTK.map(p=>{const o=data&&(G.ptm||{})[p],c=data&&G.req&&BY[G.req[p]];
+    return[p,o?o.lv:'',c?c.id:'',c?c.n:'',data&&G.rc&&G.rc[p]||'',...[0,1,2,3].flatMap(q=>{const m=o&&o.m[q];return q%2?(m?[...m.s,'','',''].slice(0,3):['','','']):(m&&(+m.v||m.i)?[(isPitK(p)?PS:HS)[+m.i]||'',m.v||'']:['',''])})]});
+  const rg=h=>`${xcol(XPH.indexOf(h))}3:${xcol(XPH.indexOf(h))}${rows.length+2}`,sk=xsSkills(),dv=[xwhole(rg('레벨'),0,20),xwhole(rg('필요 재료 장수'),1,99)];
+  XPL.forEach((l,q)=>{if(q%2){for(let j=1;j<=3;j++)if(sk.length)dv.push(xlist(rg(`${l} 스킬${j}`),`'목록'!$C$1:$C$${sk.length}`,0))}else dv.push(xlist(rg(l+' 능력치'),xq(XSTAT)),xwhole(rg(l+' 값'),0,9))});
+  return xsSheet(XPH,['#작성법: 자리는 바꾸지 마세요','0~20','5성 시즌·라이브 카드 id(-는 지움)','id를 모르면 이름만 적어도 됩니다','숫자(-는 지움)',...XPH.slice(5).map(h=>/능력치/.test(h)?'▼ 타자/투수 맞게':/값/.test(h)?'보통 2':'게임 스킬 이름')],rows,{widths:{'지정카드 id':26,'지정카드 이름(참고)':18},dv});
+}
+/* ④ 재료: 특훈 재료로 가진 5성 시즌·라이브 카드와 장수 */
+const XMH=['id','이름(참고)','종류','구단','연도','포지션','OVR','재료장수'];
+function xsMatSheet(data){
+  const rows=xsPad(data?Object.entries(G.mat||{}).filter(([id])=>BY[id]).map(([id,n])=>{const c=BY[id];return[id,c.n,c.t,c.tn||'',c.y||'',c.p,c.o??'',n]}):[],100,XMH.length);
+  return xsSheet(XMH,['#작성법: 내보낸 값 그대로, 새 줄은 비움','id를 모르면 이름만(같은 이름이 여럿이면 아래 칸도)','5성 시즌·라이브만','','4자리','','','장수(0 또는 -는 재료에서 뺌)'],rows,{widths:{id:26,'이름(참고)':18},dv:[xwhole(`H3:H${rows.length+2}`,0,999)]});
+}
+/* ⑤ 설정: 덱 이름·구단·불펜 구성·세트덱 포인트·시너지 모드·선택 연도·구간별 좌/우 */
+function xsSetRows(){const d=deck(),Y=sdY(),sdt=(G.sdt||SDT_DEF).padEnd(SDT.length,'L'),r=rc(d);
+  return[['덱 이름',d.name,'24자까지'],['세트덱 구단',d.team,TEAMS.join('·')],['중계 인원(참고)',d.rp,'바꾸려면 덱 화면의 중계 ＋－ 버튼을 쓰세요(읽기만 함)'],['불펜 승리조',r[0],'1~4'],['불펜 추격조',r[1],'1~4'],['불펜 롱릴리프',r[2],'0~4 · 세 칸의 합 = 중계 인원'],
+    ['세트덱 포인트',G.sdp||'','게임 화면의 값 1~400(-는 지움)'],['시너지 모드',modeOf(),Object.keys(MODES).join('·')],['선택 연도 타자',Y.b,'4자리'],['선택 연도 투수',Y.p,'4자리'],['선택 연도 선수',Y.a,'4자리'],
+    ...SDT.map((x,i)=>[`세트덱 ${x[0]}점 구간`,sdt[i]==='R'?'우':'좌','좌 또는 우'])]}
+function xsSetSheet(data){
+  const rows=xsSetRows().map(r=>data?r:[r[0],'',r[2]]),dv=[xlist('B4',xq(TEAMS)),xwhole('B6',1,4),xwhole('B7',1,4),xwhole('B8',0,4),xwhole('B9',1,400),xlist('B10',xq(Object.keys(MODES)))];
+  rows.forEach((r,i)=>{if(/^세트덱 \d+점 구간$/.test(r[0]))dv.push(xlist('B'+(i+3),xq(['좌','우'])))});
+  return xsSheet(['항목','값','설명'],['#작성법: 항목 이름은 바꾸지 마세요','값만 고치세요(비워 두면 그대로)',''],rows,{widths:{항목:22,값:16,설명:60},dv});
+}
+const XGUIDE=['엑셀 한 파일로 덱 구성과 설정을 저장하고 다시 가져옵니다','1. 사이트에서 [엑셀 내보내기]로 받은 파일을 고친 뒤 [CSV·엑셀 가져오기]로 올립니다. 올리기 전 상태로 [가져오기 되돌리기]가 됩니다.','2. 시트마다 입력 내용이 다릅니다: 보유선수(카드 1장 1줄, 훈련·강화·특훈·각성·잠재력·스킬), 덱구성(자리별 카드·타순), 포지션특훈(자리별 레벨·지정 카드·레벨 보너스), 재료(특훈 재료 장수), 설정(덱 이름·구단·불펜·세트덱).',
+  '3. 카드는 id가 열쇠입니다. id를 모르면 이름(B·S 포함)만 적어도 찾고, 같은 이름이 여럿이면 종류·연도·구단·포지션을 더 적습니다.','4. 빈칸은 그대로 둡니다. 지우려면 칸에 - 를 적으세요. 틀린 칸은 걸러서 가져오고, 끝나면 화면에 어느 시트 몇 행이 왜 틀렸는지 알려 드립니다.',
+  '5. 제목 줄(첫 줄)과 시트 이름, 둘째 줄의 #작성법은 바꾸지 마세요. 파란 목록(▼) 칸은 눌러서 고릅니다.','6. 이 파일에는 닉네임·계정 정보가 들어가지 않습니다. 아직 도감에 없는 카드는 도감에 생긴 뒤 다시 올려 주세요.','7. 이 사이트에 없는 것: 도감에 없는 시즌 5성 직접 추가분과 장기보관 장수는 이 파일에 담기지 않습니다(포지션 특훈 화면에서 직접 입력).'];
+function xlsxBookMake(data=true){
+  const imp=xsImp(),sk=xsSkills(),yr=xsYears(),lr=Array.from({length:Math.max(imp.length,yr.length,sk.length)},(_,i)=>[imp[i]||'',yr[i]||'',sk[i]||'']);
+  const guide=xsheet(xrows(XGUIDE.map(x=>[x]),{0:1}),'<cols><col min="1" max="1" width="120" customWidth="1"/></cols>');
+  const sheets=[['안내',guide],[XS.own,xsOwnSheet(data)],[XS.deck,xsDeckSheet(data)],[XS.pt,xsPtSheet(data)],[XS.mat,xsMatSheet(data)],[XS.set,xsSetSheet(data)],['목록',xsheet(xrows(lr))]];
+  const NS='http://schemas.openxmlformats.org',OD=NS+'/officeDocument/2006/relationships',ct='application/vnd.openxmlformats-officedocument.spreadsheetml',X='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',n=sheets.length;
+  return zipMake([
+    ['[Content_Types].xml',`${X}<Types xmlns="${NS}/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${ct}.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="${ct}.styles+xml"/>${sheets.map((_,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="${ct}.worksheet+xml"/>`).join('')}</Types>`],
+    ['_rels/.rels',`${X}<Relationships xmlns="${NS}/package/2006/relationships"><Relationship Id="rId1" Type="${OD}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ['xl/workbook.xml',`${X}<workbook xmlns="${NS}/spreadsheetml/2006/main" xmlns:r="${OD}"><sheets>${sheets.map(([nm],i)=>`<sheet name="${xe(nm)}" sheetId="${i+1}"${nm==='목록'?' state="hidden"':''} r:id="rId${i+1}"/>`).join('')}</sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels',`${X}<Relationships xmlns="${NS}/package/2006/relationships">${sheets.map((_,i)=>`<Relationship Id="rId${i+1}" Type="${OD}/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join('')}<Relationship Id="rId${n+1}" Type="${OD}/styles" Target="styles.xml"/></Relationships>`],
+    ['xl/styles.xml',`${X}<styleSheet xmlns="${NS}/spreadsheetml/2006/main"><fonts count="3"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><sz val="11"/><name val="맑은 고딕"/></font><font><sz val="9"/><color rgb="FF7A6F60"/><name val="맑은 고딕"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFE3CC"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="3"><xf/><xf fontId="1" fillId="2" applyFont="1" applyFill="1"/><xf fontId="2" applyFont="1"/></cellXfs></styleSheet>`],
+    ...sheets.map(([,x],i)=>[`xl/worksheets/sheet${i+1}.xml`,x])]);
+}
+const xlsxTpl=()=>xlsxBookMake(false);   // 예전 이름 유지(빈 양식)
+/* 엑셀 읽기: 모든 시트를 {이름:[[칸…]…]} 로. Excel 이 다시 저장한 파일(sharedStrings·시트 번호 바뀜)도 읽음 */
+async function xlsxBook(buf){
+  const u=new Uint8Array(buf),v=new DataView(buf),dec=new TextDecoder(),files={};
+  let e=u.length-22;while(e>=0&&v.getUint32(e,true)!==0x06054b50)e--;
+  for(let i=0,p=v.getUint32(e+16,true);i<v.getUint16(e+10,true);i++){const size=v.getUint32(p+20,true),nl=v.getUint16(p+28,true),lo=v.getUint32(p+42,true),start=lo+30+v.getUint16(lo+26,true)+v.getUint16(lo+28,true);
+    files[dec.decode(u.subarray(p+46,p+46+nl))]={m:v.getUint16(p+10,true),d:u.subarray(start,start+size)};p+=46+nl+v.getUint16(p+30,true)+v.getUint16(p+32,true)}
+  const xml=async n=>{const f=files[n];if(!f)return null;const t=f.m?await new Response(new Blob([f.d]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text():dec.decode(f.d);return new DOMParser().parseFromString(t,'application/xml')};
+  const all=(n,tag)=>[...n.getElementsByTagNameNS('*',tag)],text=n=>all(n,'t').filter(t=>t.parentNode.localName!=='rPh').map(t=>t.textContent).join('');
+  const ss=await xml('xl/sharedStrings.xml'),S=ss?all(ss,'si').map(text):[],wb=await xml('xl/workbook.xml'),rel=await xml('xl/_rels/workbook.xml.rels'),tg={};
+  if(rel)all(rel,'Relationship').forEach(r=>tg[r.getAttribute('Id')]=r.getAttribute('Target'));
+  const names=[],sheets={},list=wb?all(wb,'sheet'):[];
+  for(let i=0;i<Math.max(list.length,1);i++){const s=list[i],nm=s?s.getAttribute('name'):'입력',rid=s&&(s.getAttribute('r:id')||s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id'));
+    const t=(tg[rid]||`worksheets/sheet${i+1}.xml`).replace(/^\/?(xl\/)?/,''),sh=await xml('xl/'+t),rows=[];if(!sh)continue;
+    for(const row of all(sh,'row')){const r=[];for(const c of all(row,'c')){const k=[...c.getAttribute('r').replace(/\d/g,'')].reduce((s,x)=>s*26+x.charCodeAt(0)-64,0)-1,ty=c.getAttribute('t'),val=all(c,'v')[0]?.textContent??'';r[k]=ty==='s'?S[+val]||'':ty==='inlineStr'?text(c):val}
+      rows[+row.getAttribute('r')-1]=Array.from(r,x=>x??'')}
+    names.push(nm);sheets[nm]=Array.from(rows,r=>r||[])}
+  return{names,sheets};
+}
+const xsCsv=rows=>rows.map(r=>(r||[]).map(csvQ).join(',')).join('\n');
+async function xlsxRead(buf){const b=await xlsxBook(buf);return xsCsv(b.sheets[b.names[0]]||[])}   // 예전 방식: 첫 시트를 CSV 글자로
+const xsMulti=b=>Object.values(XS).some(n=>b.names.includes(n));
+/* 시트 → [{r:행번호,o:{머리말:값}}]. # 로 시작하는 줄(작성법)과 빈 줄은 건너뜀 */
+function xsTable(rows,first){
+  const hi=rows.findIndex(r=>r&&String(r[0]||'').trim()===first);if(hi<0)return null;
+  const H=rows[hi].map(x=>String(x||'').trim().replace(/\(참고\)$/,'')),out=[];
+  rows.forEach((r,i)=>{if(i<=hi||!r||String(r[0]||'').trim().startsWith('#')||!r.some(x=>String(x).trim()))return;out.push({r:i+1,o:Object.fromEntries(H.map((h,j)=>[h,String(r[j]??'').trim()]))})});
+  return out;
+}
+const xsNum=(x,a,b)=>/^\d+$/.test(x)&&+x>=a&&+x<=b?+x:null;
+const xsFind=o=>o.id?csvFind(h=>h==='id'?o.id:''):csvFind(h=>o[h]||'');   // id가 있으면 id만 봄(이름 칸은 참고용)
+/* ② 덱구성 */
+function xsDeck(rows,err,note){
+  const d=deck(),keys=allKeys(d),bat=BAT.map(b=>b[0]),want={},del=new Set(),spec={};let n=0;
+  rows.forEach(({r,o})=>{const k=o['자리'];
+    if(!keys.includes(k)){err.push(`덱구성 ${r}행 자리: '${k}'는 이 덱에 없는 자리(중계 ${d.rp}명, 후보 ${12-d.rp}명)`);return}
+    if(o.id==='-'){del.add(k);return}
+    if(o.id||o['이름']){const{c,col,why}=csvFind(h=>h==='id'?o.id:h==='이름'&&!o.id?o['이름']:'');
+      if(!c){err.push(`덱구성 ${r}행 ${col==='이름'&&o.id?'id':col}: ${why}`);return}
+      if(isPitSlot(k)?c.r==='타자':(bat.includes(k)&&c.r!=='타자')){err.push(`덱구성 ${r}행 id: ${c.n}은(는) ${c.r==='타자'?'타자':'투수'}라 ${k} 자리에 못 넣음`);return}
+      want[k]={c,tm:o['구단표기'],fa:o['FA']}}
+    else if(o['구단표기']||o['FA']){if(d.slots[k])want[k]={c:BY[d.slots[k].cid],tm:o['구단표기'],fa:o['FA']}}
+    if(o['타순']){const p=xsNum(o['타순'],1,9);if(p==null)err.push(`덱구성 ${r}행 타순: '${o['타순']}'은 1~9가 아님`);else if(!bat.includes(k))err.push(`덱구성 ${r}행 타순: ${k}는 야수 자리가 아님`);else spec[k]=p}});
+  const S={...d.slots};del.forEach(k=>{const a=S[k];if(a)keepOwn(a.cid);delete S[k]});
+  for(const[k,w]of Object.entries(want)){const old=S[k];if(old&&old.cid!==w.c.id)keepOwn(old.cid);const a=old&&old.cid===w.c.id?old:{cid:w.c.id,en:'0',tr:0};
+    if(w.tm==='-')delete a.tm;else if(w.tm){if(TEAMS.includes(w.tm.toUpperCase())||TEAMS.includes(w.tm))a.tm=TEAMS.includes(w.tm)?w.tm:w.tm.toUpperCase();else err.push(`덱구성 ${k} 구단표기: '${w.tm}'는 구단이 아님`)}
+    if(w.fa==='O'||w.fa==='o')a.fa=true;else if(w.fa==='X'||w.fa==='x'||w.fa==='-')delete a.fa;S[k]=a}
+  const dup=Object.entries(S).filter(([k,a],i,A)=>A.findIndex(([,b])=>b.cid===a.cid)!==i).map(([k])=>k);
+  if(dup.length){err.push(`덱구성: 같은 카드가 두 자리에 있어 덱구성 시트를 적용하지 않았습니다(${dup.join('·')})`);return}
+  d.slots=S;n=Object.keys(want).length+del.size;
+  const ks=Object.keys(spec);if(ks.length){const ps=ks.map(k=>spec[k]);if(new Set(ps).size!==ps.length)err.push('덱구성 타순: 같은 번호가 겹쳐 타순은 바꾸지 않았습니다');else{const ord=Array(9).fill(null);ks.forEach(k=>ord[spec[k]-1]=k);const rest=d.order.filter(k=>!(k in spec));d.order=ord.map(x=>x||rest.shift());n++}}
+  note.push(`덱구성 ${n}곳`);
+}
+/* ③ 포지션특훈 */
+function xsPt(rows,err,note){
+  const sk=new Set(xsSkills());let n=0;
+  rows.forEach(({r,o})=>{const p=o['자리'];if(!PTK.includes(p)){err.push(`포지션특훈 ${r}행 자리: '${p}'는 없는 자리`);return}
+    const has=['레벨',...XPH.slice(5)].some(h=>o[h]),m=has?ptm(p):null,bad=(h,why)=>err.push(`포지션특훈 ${r}행 ${h}: ${why}`);let ch=0;
+    if(o['레벨']){const x=xsNum(o['레벨'],0,20);if(x==null)bad('레벨',`'${o['레벨']}'는 0~20이 아님`);else{m.lv=x;ch=1}}
+    if(o['지정카드 id']==='-'||o['지정카드 이름']==='-'){if(G.req)delete G.req[p];ch=1}
+    else if(o['지정카드 id']||o['지정카드 이름']){const{c,col,why}=csvFind(h=>h==='id'?o['지정카드 id']:h==='이름'&&!o['지정카드 id']?o['지정카드 이름']:'');
+      if(!c)bad('지정카드 id',why);else if(!(c.s===5&&(c.t==='시즌'||c.t==='라이브')))bad('지정카드 id',`${c.n}은(는) 5성 시즌·라이브가 아님`);else{G.req=G.req||{};G.req[p]=c.id;ch=1}}
+    if(o['필요 재료 장수']){if(o['필요 재료 장수']==='-'){if(G.rc)delete G.rc[p]}else{const x=xsNum(o['필요 재료 장수'],1,99);if(x==null)bad('필요 재료 장수',`'${o['필요 재료 장수']}'는 1~99가 아님`);else{G.rc=G.rc||{};G.rc[p]=x}}ch=1}
+    if(m)XPL.forEach((l,q)=>{const e=m.m[q];
+      if(q%2){const nm=[1,2,3].map(j=>o[`${l} 스킬${j}`]);nm.forEach((x,j)=>{if(!x)return;if(x==='-'){e.s[j]='';e.k='sk';ch=1;return}if(SK&&!sk.has(x)){bad(`${l} 스킬${j+1}`,`'${x}'는 없는 스킬 이름`);return}e.s[j]=x;e.k='sk';ch=1})}
+      else{const nm=o[l+' 능력치'],v=o[l+' 값'];if(nm==='-'){e.i=0;e.v=0;e.k='st';ch=1;return}
+        if(nm){const i=(isPitK(p)?PS:HS).indexOf(nm);if(i<0)bad(l+' 능력치',`'${nm}'는 ${isPitK(p)?'투수':'타자'} 능력치 이름이 아님(${(isPitK(p)?PS:HS).join('·')})`);else{e.i=i;e.k='st';ch=1}}
+        if(v){const x=xsNum(v,0,9);if(x==null)bad(l+' 값',`'${v}'는 0~9가 아님`);else{e.v=x;e.k='st';ch=1}}}});
+    n+=ch});
+  note.push(`포지션특훈 ${n}자리`);
+}
+/* ④ 재료 */
+function xsMat(rows,err,note){
+  G.mat=G.mat||{};let n=0;
+  rows.forEach(({r,o})=>{if(!o.id&&!o['이름'])return;const{c,col,why}=xsFind(o);
+    if(!c){err.push(`재료 ${r}행 ${col}: ${why}`);return}
+    const x=o['재료장수']==='-'?0:xsNum(o['재료장수'],0,999);if(x==null){err.push(`재료 ${r}행 재료장수: '${o['재료장수']}'는 0~999가 아님`);return}
+    if(x>0&&!(c.s===5&&(c.t==='시즌'||c.t==='라이브'))){err.push(`재료 ${r}행 재료장수: ${c.n}은(는) 5성 시즌·라이브가 아님`);return}
+    if(x>0)G.mat[c.id]=x;else delete G.mat[c.id];n++});
+  note.push(`재료 ${n}줄`);
+}
+/* ⑤ 설정 */
+function xsSet(rows,err,note){
+  const d=deck(),by=Object.fromEntries(rows.map(({r,o})=>[o['항목'],{r,v:o['값']}])),bad=(k,why)=>err.push(`설정 ${by[k].r}행 ${k}: ${why}`);let n=0;
+  const get=k=>by[k]&&by[k].v!==''?by[k].v:null,yr=k=>{const v=get(k);if(v==null)return null;const x=xsNum(v,1982,2026);if(x==null){bad(k,`'${v}'는 1982~2026이 아님`);return null}return String(x)};
+  let v=get('덱 이름');if(v!=null){if(v.length>24)bad('덱 이름','24자까지');else{d.name=v;n++}}
+  v=get('세트덱 구단');if(v!=null){const t=TEAMS.find(x=>x===v||x===v.toUpperCase());if(!t)bad('세트덱 구단',`'${v}'는 구단이 아님(${TEAMS.join('·')})`);else{d.team=t;n++}}
+  const R=['승리조','추격조','롱릴리프'].map((x,i)=>get('불펜 '+x));
+  if(R.some(x=>x!=null)){const cur=rc(d),nx=R.map((x,i)=>x==null?cur[i]:xsNum(x,RCMIN[i],RCMAX));
+    if(nx.some(x=>x==null))err.push(`설정 불펜: 승리조·추격조 1~4, 롱릴리프 0~4 숫자여야 함`);else if(nx.reduce((a,b)=>a+b,0)!==d.rp)err.push(`설정 불펜: 세 칸의 합(${nx.reduce((a,b)=>a+b,0)})이 중계 인원(${d.rp})과 다름`);else{d.rc=nx;n++}}
+  v=get('세트덱 포인트');if(v!=null){if(v==='-'){delete G.sdp;n++}else{const x=xsNum(v,1,400);if(x==null)bad('세트덱 포인트',`'${v}'는 1~400이 아님`);else{G.sdp=x;n++}}}
+  v=get('시너지 모드');if(v!=null){if(!MODES[v])bad('시너지 모드',`'${v}'는 없는 모드(${Object.keys(MODES).join('·')})`);else{G.mode=v;n++}}
+  [['선택 연도 타자','b'],['선택 연도 투수','p'],['선택 연도 선수','a']].forEach(([k,q])=>{const y=yr(k);if(y){G.sdy=Object.assign(sdY(),G.sdy||{},{[q]:y});n++}});
+  const sdt0=(G.sdt||SDT_DEF).padEnd(SDT.length,'L'),sdt=sdt0.split('');let sc=0;
+  SDT.forEach((x,i)=>{const k=`세트덱 ${x[0]}점 구간`,w=get(k);if(w==null)return;const s=w==='좌'||w==='L'||w==='l'?'L':w==='우'||w==='R'||w==='r'?'R':null;if(!s)bad(k,`'${w}'는 좌·우가 아님`);else{sdt[i]=s;sc++}});
+  if(sc){if(sdt.join('')!==sdt0)G.sdt=sdt.join('');n+=sc}   // 바뀐 게 없으면 저장 문자열을 그대로 둠(예전 33자 → 34자 늘어남 방지)
+  note.push(`설정 ${n}칸`);
+}
+/* 가져오기: 시트마다 읽어 적용하고 결과를 한 글로 */
+function xlsxApply(b){
+  const err=[],note=[];ownMigrate();let head='';
+  const T=(nm,first)=>{const R=b.sheets[nm];if(!R)return null;const t=xsTable(R,first);if(!t)err.push(`${nm}: 제목 줄(${first} …)을 찾지 못해 이 시트는 읽지 않았습니다`);return t};
+  if(b.sheets[XS.own]){const m=csvApply(xsCsv(b.sheets[XS.own]));const L=m.split('\n');if(/^가져/.test(L[0]))note.push('보유선수 '+L[0].replace(/^가져왔습니다\.\s*/,''));else err.push(XS.own+': '+L[0]);
+    const i=L.findIndex(x=>/^틀린 곳/.test(x));if(i>=0)L.slice(i+1).forEach(x=>err.push('보유선수 '+x))}
+  const dk=T(XS.deck,'자리');if(dk&&dk.length)xsDeck(dk,err,note);
+  const pt=T(XS.pt,'자리');if(pt&&pt.length)xsPt(pt,err,note);
+  const mt=T(XS.mat,'id');if(mt&&mt.length)xsMat(mt,err,note);
+  const st=T(XS.set,'항목');if(st&&st.length)xsSet(st,err,note);
+  return`가져왔습니다. ${note.join(', ')||'바뀐 곳 없음'}`+(err.length?`\n틀린 곳 ${err.length}개(빈칸으로 처리):\n`+err.slice(0,30).join('\n')+(err.length>30?`\n… 외 ${err.length-30}개`:''):'');
+}
+
+/* 새 화면에는 도구줄이 없어서 오른쪽 아래에 고정 상자로 둔다(클릭은 document 위임 처리) */
+if(!document.getElementById('xlsBox')){const b=document.createElement('div');b.id='xlsBox';b.className='csv';
+  b.style.cssText='position:fixed;right:12px;bottom:12px;z-index:50;display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-end;max-width:420px;background:#141414;border:1px solid #333;border-radius:8px;padding:6px 8px;font:12px sans-serif;color:#ddd';
+  b.innerHTML='<button type="button" data-csv="tpl">엑셀 양식 받기</button><button type="button" data-csv="xout">엑셀 내보내기</button><button type="button" data-csv="in">엑셀·CSV 가져오기</button><button type="button" data-csv="undo" hidden>가져오기 되돌리기</button><span class="lbl csvMsg" role="status" style="white-space:pre-wrap;flex-basis:100%;text-align:right;color:#bbb"></span>';
+  b.querySelectorAll('button').forEach(x=>x.style.cssText='background:#222;color:#eee;border:1px solid #444;border-radius:6px;padding:4px 8px;cursor:pointer;font:12px sans-serif');
+  document.body.append(b)}
+/* 보유 선수 탭에서만 상자를 보이고, 예전 도구줄(.csv)은 숨긴다 */
+{const st=document.createElement('style');st.textContent='.csv:not(#xlsBox){display:none!important}';document.head.append(st);
+ const box=document.getElementById('xlsBox'),own=()=>[...document.querySelectorAll('body *')].some(e=>e.children.length===0&&e.textContent.trim()==='보유 선수'&&parseFloat(getComputedStyle(e).fontSize)>=18&&e.offsetParent!==null);
+ const tick=()=>{box.style.display=own()?'flex':'none'};tick();setInterval(tick,500)}
